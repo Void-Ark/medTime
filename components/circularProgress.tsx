@@ -28,10 +28,11 @@ export default function CircularProgress({
   const circumference = 2 * Math.PI * radius;
 
   useEffect(() => {
+    animationValue.setValue(0);
     Animated.timing(animationValue, {
-      toValue: progress / 100,
-      duration: 2000,
-      useNativeDriver: true,
+      toValue: validatedProgress / 100,
+      duration: 1200,
+      useNativeDriver: false,
     }).start();
   }, [validatedProgress]);
 
@@ -62,7 +63,7 @@ export default function CircularProgress({
           }}
         >
           <Text style={{ fontSize: 32, color: "white" }}>
-            {Math.round(progress)}%
+            {Math.round(validatedProgress)}%
           </Text>
           <Text style={{ fontSize: 16, color: "white" }}>
             {completedDoses}/{totalDoses} doses

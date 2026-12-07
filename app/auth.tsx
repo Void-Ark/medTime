@@ -1,10 +1,10 @@
 import {
   ActivityIndicator,
-  Dimensions,
   Pressable,
   StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 import React, { useEffect, useState } from "react";
@@ -16,16 +16,19 @@ import MaterialIcons from "@expo/vector-icons/MaterialIcons";
 import * as LocalAuthentication from "expo-local-authentication";
 import Foundation from "@expo/vector-icons/Foundation";
 import { useRouter } from "expo-router";
+import { hasPinSet, verifyPin } from "../storage/auth";
+import { useTheme } from "../providers/themeProvider";
 
 const Auth = () => {
-  // StatusBar.setHidden(true);
   const router = useRouter();
-  const { height, width } = Dimensions.get("window");
-  const [hasBiometrics, setHasBiometrics] = useState<boolean>(false);
-  const [isAuthenticating, setIsAuthenticating] = useState<boolean>(false);
+  const { colors } = useTheme();
+  const [hasBiometrics, setHasBiometrics] = useState(false);
+  const [pinAvailable, setPinAvailable] = useState(false);
+  const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // const [hasStoredPin, setHasStoredPin] = useState(false);
-  const [hasPin, setHasPin] = useState<boolean>(false); // Add this state
+  const [checking, setChecking] = useState(true);
+  const [pin, setPin] = useState("");
+  const [showPin, setShowPin] = useState(false);
 
   useEffect(() => {
     checkAuthentication();
@@ -33,72 +36,100 @@ const Auth = () => {
 
   const checkAuthentication = async () => {
     try {
-      // Check biometrics
       const compatible = await LocalAuthentication.hasHardwareAsync();
       const enrolled = await LocalAuthentication.isEnrolledAsync();
-      setHasBiometrics(compatible && enrolled);
+      const biometricsAvailable = compatible && enrolled;
+      setHasBiometrics(biometricsAvailable);
 
-      // Check for PIN (you should implement your PIN check logic here)
-      // For demo, let's assume PIN exists if it's stored in secure storage
-      const hasStoredPin = false; // Replace with your PIN check logic
-      setHasPin(hasStoredPin);
+      const pinSet = await hasPinSet();
+      setPinAvailable(pinSet);
 
-      // If neither biometrics nor PIN is available, go to home
-      // console.log(compatible, enrolled, hasPin);
-      if (!hasBiometrics && !hasPin) {
-        console.log("No authentication methods available");
+      // No lock configured — continue to home
+      if (!biometricsAvailable && !pinSet) {
         router.replace("/home");
+        return;
       }
-    } catch (error) {
-      console.error("Error checking authentication:", error);
-      // On error, navigate to home as fallback
+
+      // Prefer PIN entry UI when biometrics missing
+      if (!biometricsAvailable && pinSet) {
+        setShowPin(true);
+      }
+    } catch (err) {
+      console.error("Error checking authentication:", err);
       router.replace("/home");
+    } finally {
+      setChecking(false);
     }
   };
 
-  const handleAuthentication = async () => {
+  const enterHome = () => router.replace("/home");
+
+  const handleBiometricAuth = async () => {
     try {
       setIsAuthenticating(true);
       setError(null);
 
-      if (hasBiometrics) {
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: "Authenticate to access MedTime",
-          fallbackLabel: "Use PIN",
-        });
+      const result = await LocalAuthentication.authenticateAsync({
+        promptMessage: "Authenticate to access MedTime",
+        fallbackLabel: "Use device passcode",
+        disableDeviceFallback: false,
+      });
 
-        if (result.success) {
-          router.replace("/home");
-        } else {
-          setError("Authentication failed. Please try again.");
-        }
-      } else if (hasPin) {
-        // Show PIN input
-        console.log("Show PIN input");
+      if (result.success) {
+        enterHome();
       } else {
-        // No authentication method available
-        router.replace("/home");
+        setError("Authentication failed. Try again or use PIN.");
+        if (pinAvailable) setShowPin(true);
       }
     } catch (err) {
       setError("Authentication error. Please try again.");
       console.error(err);
+      if (pinAvailable) setShowPin(true);
     } finally {
       setIsAuthenticating(false);
     }
   };
 
+  const handlePinSubmit = async () => {
+    setIsAuthenticating(true);
+    setError(null);
+    const ok = await verifyPin(pin);
+    setIsAuthenticating(false);
+    if (ok) {
+      enterHome();
+    } else {
+      setError("Incorrect PIN.");
+      setPin("");
+    }
+  };
+
+  if (checking) {
+    return (
+      <SafeAreaView
+        style={[styles.container, { backgroundColor: colors.splashGradient[0] }]}
+      >
+        <LinearGradient
+          colors={colors.splashGradient}
+          style={[styles.gradient, { justifyContent: "center" }]}
+        >
+          <ActivityIndicator size="large" color="white" />
+        </LinearGradient>
+      </SafeAreaView>
+    );
+  }
+
   return (
-    <SafeAreaView style={styles.container} edges={["top"]}>
+    <SafeAreaView
+      style={[styles.container, { backgroundColor: colors.splashGradient[0] }]}
+      edges={["top"]}
+    >
       <StatusBar barStyle="light-content" />
       <LinearGradient
-        colors={["#86f386", "#014901"]}
+        colors={colors.splashGradient}
         style={styles.gradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 0, y: 1 }}
       >
-        <Text>
-          Height: {height} | Width: {width}.
-        </Text>
         <View style={styles.iconWrapper}>
           <FontAwesome6
             name="house-medical-circle-check"
@@ -107,42 +138,94 @@ const Auth = () => {
           />
         </View>
         <Text style={styles.heading}>MedTime</Text>
-        {/* <Text style={styles.statement}>Hey! It's medicines time.</Text> */}
 
         <View style={styles.box}>
           <Text style={styles.welcome}>Welcome Back!</Text>
           <Text style={styles.text}>
-            {hasBiometrics
-              ? "Use Face ID/Touch ID or pin to access your medication"
-              : "Enter PIN to access your medication"}
+            {showPin
+              ? "Enter your PIN to unlock"
+              : "Use Face ID / Touch ID to access your medication schedule"}
           </Text>
-          <Pressable
-            onPress={handleAuthentication}
-            style={({ pressed }) => [
-              styles.pressable,
-              pressed && styles.pressablePressed,
-            ]}
-            disabled={isAuthenticating}
-          >
-            {isAuthenticating ? (
-              <ActivityIndicator color="white" />
-            ) : (
-              <>
-                {hasBiometrics ? (
-                  <Ionicons name="finger-print-sharp" size={24} color="white" />
+
+          {showPin ? (
+            <>
+              <TextInput
+                style={styles.pinInput}
+                value={pin}
+                onChangeText={(t) =>
+                  setPin(t.replace(/[^0-9]/g, "").slice(0, 8))
+                }
+                placeholder="PIN"
+                placeholderTextColor="rgba(255,255,255,0.6)"
+                keyboardType="number-pad"
+                secureTextEntry
+                maxLength={8}
+              />
+              <Pressable
+                onPress={handlePinSubmit}
+                style={({ pressed }) => [
+                  styles.pressable,
+                  pressed && styles.pressablePressed,
+                ]}
+                disabled={isAuthenticating || pin.length < 4}
+              >
+                {isAuthenticating ? (
+                  <ActivityIndicator color="white" />
                 ) : (
-                  <MaterialIcons name="password" size={24} color="white" />
+                  <>
+                    <MaterialIcons name="password" size={24} color="white" />
+                    <Text style={styles.buttonText}>Unlock with PIN</Text>
+                  </>
                 )}
-                <Text style={styles.buttonText}>
-                  {isAuthenticating
-                    ? "Authenticating..."
-                    : hasBiometrics
-                    ? "Authenticate"
-                    : "Enter PIN"}
-                </Text>
-              </>
-            )}
-          </Pressable>
+              </Pressable>
+              {hasBiometrics && (
+                <Pressable
+                  onPress={() => {
+                    setShowPin(false);
+                    setError(null);
+                  }}
+                  style={{ marginTop: 12 }}
+                >
+                  <Text style={styles.link}>Use biometrics instead</Text>
+                </Pressable>
+              )}
+            </>
+          ) : (
+            <>
+              <Pressable
+                onPress={handleBiometricAuth}
+                style={({ pressed }) => [
+                  styles.pressable,
+                  pressed && styles.pressablePressed,
+                ]}
+                disabled={isAuthenticating}
+              >
+                {isAuthenticating ? (
+                  <ActivityIndicator color="white" />
+                ) : (
+                  <>
+                    <Ionicons
+                      name="finger-print-sharp"
+                      size={24}
+                      color="white"
+                    />
+                    <Text style={styles.buttonText}>Authenticate</Text>
+                  </>
+                )}
+              </Pressable>
+              {pinAvailable && (
+                <Pressable
+                  onPress={() => {
+                    setShowPin(true);
+                    setError(null);
+                  }}
+                  style={{ marginTop: 12 }}
+                >
+                  <Text style={styles.link}>Use PIN instead</Text>
+                </Pressable>
+              )}
+            </>
+          )}
 
           {error && (
             <View style={styles.errorContainer}>
@@ -183,11 +266,6 @@ const styles = StyleSheet.create({
     color: "white",
     fontSize: 45,
   },
-  // statement: {
-  //   color: "white",
-  //
-  //   fontSize: 22,
-  // },
   box: {
     backgroundColor: "rgba(255, 255, 255, 0.2)",
     borderRadius: 20,
@@ -199,7 +277,6 @@ const styles = StyleSheet.create({
   welcome: {
     fontSize: 28,
     color: "white",
-
     marginBottom: 10,
   },
   text: {
@@ -208,6 +285,18 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginBottom: 20,
     opacity: 0.8,
+  },
+  pinInput: {
+    width: "100%",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.5)",
+    borderRadius: 10,
+    padding: 14,
+    color: "white",
+    fontSize: 20,
+    letterSpacing: 8,
+    textAlign: "center",
+    marginBottom: 12,
   },
   pressable: {
     backgroundColor: "rgba(255, 255, 255, 0.3)",
@@ -227,6 +316,11 @@ const styles = StyleSheet.create({
   pressablePressed: {
     opacity: 0.8,
     transform: [{ scale: 0.98 }],
+  },
+  link: {
+    color: "white",
+    textDecorationLine: "underline",
+    opacity: 0.9,
   },
   errorContainer: {
     flexDirection: "row",

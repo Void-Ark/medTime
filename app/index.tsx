@@ -47,7 +47,7 @@ export default function SplashScreen() {
 
   return (
     <SafeAreaView
-      style={[styles.container, { backgroundColor: "green" }]}
+      style={[styles.container, { backgroundColor: "#026e02" }]}
       edges={["bottom"]}
     >
       <StatusBar hidden={true} />
@@ -75,7 +75,7 @@ export default function SplashScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "green",
+    backgroundColor: "#026e02",
     alignItems: "center",
     justifyContent: "center",
   },
